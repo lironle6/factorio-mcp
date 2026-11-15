@@ -867,7 +867,8 @@ local function describe_recipe(rec, force)
     ingredients = ingredients,
     products = products,
     energy = rec.energy,
-    category = rec.category,
+    categories = rec.categories,
+    category = table.concat(rec.categories, ", "),
     enabled = (force_recipe and force_recipe.enabled) or false,
   }
 end
@@ -877,7 +878,8 @@ local function describe_item(it)
   local ok, v = pcall(function() return it.fuel_value end)
   if ok and type(v) == "number" and v > 0 then
     out.fuel_value_mj = v / 1e6
-    pcall(function() out.fuel_category = it.fuel_category end)
+    out.fuel_categories = it.fuel_categories
+    out.fuel_category = table.concat(it.fuel_categories or {}, "/")
   end
   pcall(function() if it.place_result then out.places = it.place_result.name end end)
   return out

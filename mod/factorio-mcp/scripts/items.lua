@@ -3,6 +3,14 @@
 -- syntax is accepted wherever a tool takes item names.
 local M = {}
 
+-- Items may belong to multiple fuel categories; burners expose a category set.
+function M.fuel_accepted(proto, categories)
+  for _, category in ipairs(proto.fuel_categories or {}) do
+    if categories[category] then return true end
+  end
+  return false
+end
+
 function M.key(name, quality)
   local q = quality
   if type(q) == "table" then q = q.name end

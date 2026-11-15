@@ -6,6 +6,7 @@ local vision = require("scripts.vision")
 local approach = require("scripts.actions.approach")
 local chat = require("scripts.chat")
 local events = require("scripts.events")
+local items = require("scripts.items")
 
 local M = {}
 
@@ -32,8 +33,7 @@ local function pick_fuel(c, burner, preferred)
       local ok = pcall(function()
         local proto = prototypes.item[item.name]
         local value = proto.fuel_value or 0
-        local cat = proto.fuel_category
-        if value > 0 and cat and categories[cat] and value > best_value then
+        if value > 0 and items.fuel_accepted(proto, categories) and value > best_value then
           best, best_value = item.name, value
         end
       end)

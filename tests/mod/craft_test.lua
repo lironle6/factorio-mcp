@@ -46,12 +46,12 @@ local function reset()
     force = {
       recipes = {
         ["stone-wall"] = {
-          enabled = true, category = "crafting",
+          enabled = true, categories = { "crafting" },
           ingredients = { { type = "item", name = "stone-brick", amount = 5 } },
           products = { { type = "item", name = "stone-wall", amount = 1 } },
         },
         ["small-electric-pole"] = {
-          enabled = true, category = "crafting",
+          enabled = true, categories = { "crafting" },
           ingredients = {
             { type = "item", name = "copper-plate", amount = 1 },
             { type = "item", name = "wood", amount = 1 },
