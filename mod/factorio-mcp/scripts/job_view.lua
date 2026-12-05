@@ -51,6 +51,11 @@ function M.describe(task, name)
     out.progress = math.max(0, math.min(1, done / total))
     out.progress_text = string.format("%g/%g", done, total)
   elseif out.running_s then out.progress_text = out.running_s .. "s elapsed" end
+  local f = task._follow
+  local walker = (task._approach and task._approach.walk) or (f and f.walk) or task._walk
+  if (f and f.retry_at and game.tick < f.retry_at) or (walker and walker.phase == "retry_wait") then
+    out.blocked_reason = "Path blocked; retrying"
+  end
   return out
 end
 

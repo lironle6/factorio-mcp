@@ -96,6 +96,10 @@ local function finish(task, status, detail)
   end
   record(task, status, detail)
   local l = lane(task.companion or companion.DEFAULT)
+  if status == "failed" and not task.optional then
+    l.failed = { id=task.id, label=job_view.describe(task, task.companion).label, detail=detail }
+    if task.type == "follow_player" then l.follow_retry = game.tick + 60 end
+  end
   if l.active and l.active.id == task.id then
     l.active = nil
   end
@@ -206,6 +210,19 @@ function M.enqueue(params)
   end
 
   local l = lane(name)
+  if task.type ~= "follow_player" then l.failed = nil end
+  if task.type == "follow_player" then
+    l.follow = { enabled=true, player=task.player, distance=task.distance or 2 }
+  else
+    -- Following is the idle job: new missions take its place without replacing other work.
+    if l.active and l.active.type == "follow_player" then finish(l.active, "cancelled", "new mission") end
+    for i = #l.queue, 1, -1 do
+      if l.queue[i].type == "follow_player" then
+        record(l.queue[i], "cancelled", "following resumes after missions")
+        table.remove(l.queue, i)
+      end
+    end
+  end
   l.queue[#l.queue + 1] = task
   if rid then storage.tasks.request_ids[rid] = { task_id = task.id, tick = game.tick } end
   return { task_id = task.id, companion = name }
@@ -243,7 +260,7 @@ end
 function M.list(params)
   local me = companion.context()
   local l = lane(me)
-  local out = { queued = {}, recent = {}, paused = l.paused == true }
+  local out = { queued = {}, recent = {}, paused = l.paused == true, follow = l.follow, failed = l.failed }
   if l.active then
     out.active = job_view.describe(l.active, me)
     if l.respawn_at then out.active.status = "waiting to respawn" end
@@ -264,17 +281,24 @@ end
 
 function M.cancel(params)
   local me = companion.context()
-  if params.all then return { cancelled = cancel_lane(me) } end
+  if params.all then
+    local l = lane(me)
+    if l.follow then l.follow.enabled = false end
+    if l.follower then stop_body() l.follower = nil end
+    return { cancelled = cancel_lane(me) }
+  end
   local id = tonumber(params.task_id)
   if not id then error("cancel requires task_id or all=true") end
   local l = lane(me)
   if l.active and l.active.id == id then
+    if l.active.type == "follow_player" and l.follow then l.follow.enabled = false end
     finish(l.active, "cancelled", "")
     return { cancelled = 1 }
   end
   for i, q in ipairs(l.queue) do
     if q.id == id then
       table.remove(l.queue, i)
+      if q.type == "follow_player" and l.follow then l.follow.enabled = false end
       record(q, "cancelled", "")
       return { cancelled = 1 }
     end
@@ -359,7 +383,7 @@ function M.control(params)
   local action = params.action
   if action == "status" then return M.list({ limit = 5 })
   elseif action == "pause" then l.paused = true
-  elseif action == "resume" then l.paused = false
+  elseif action == "resume" then l.paused = false l.failed = nil
   elseif action == "stop" then M.cancel({ all = true })
   elseif action == "cancel" then M.cancel({ task_id = params.task_id })
   elseif action == "clear" then
@@ -414,6 +438,80 @@ local function prune_records()
   end
 end
 
+-- Defaults are attached by the human overlay, never to unattended agent lanes.
+function M.follow_state(player)
+  local l = lane(companion.context())
+  if not l.follow then l.follow = { enabled=true, player=player, distance=2 } end
+  if not l.follow.player then l.follow.player = player end
+  return l.follow
+end
+
+function M.set_follow(params)
+  if type(params.enabled) ~= "boolean" then error("enabled must be true or false") end
+  if params.player ~= nil and type(params.player) ~= "string" then error("player must be a name") end
+  local distance = tonumber(params.distance) or 2
+  if distance < 0.5 or distance > 10 then error("following distance must be 0.5..10") end
+  local l = lane(companion.context())
+  l.follow = { enabled=params.enabled, player=params.player or (l.follow and l.follow.player), distance=distance }
+  l.follow_retry = nil
+  if l.follower or (l.active and l.active._craft_follow) then
+    l.follower = nil
+    if l.active then l.active._craft_follow = nil end
+    local c = companion.get()
+    if c then c.walking_state = { walking=false } end
+  end
+  if l.active and l.active.type == "follow_player" then finish(l.active, "cancelled", "follow preference changed") end
+  for i = #l.queue, 1, -1 do
+    if l.queue[i].type == "follow_player" then
+      record(l.queue[i], "cancelled", "follow preference changed")
+      table.remove(l.queue, i)
+    end
+  end
+  return l.follow
+end
+
+-- Following owns movement only while idle or handcrafting; it never occupies the queue.
+local function background_follow(name, l)
+  local task, pref = l.active, l.follow
+  local can_follow = (not task and #l.queue == 0 and not l.paused)
+    or (task and (task.type == "craft" or task._waiting_for_crafts == true))
+  if not can_follow or not pref or not pref.enabled then l.follower = nil return end
+  local body = companion.get(name)
+  local player = pref.player and game.get_player(pref.player)
+  if not body or not player or not player.connected or player.force ~= body.force or player.surface ~= body.surface then
+    l.follower = nil
+    if body then body.walking_state = {walking=false} end
+    return
+  end
+  local f = l.follower
+  if not f or f.player ~= pref.player or f.distance ~= pref.distance then
+    f = {id=0, player=pref.player, distance=pref.distance}
+    l.follower = f
+    follow.start(f)
+  end
+  local ok, result = pcall(follow.tick, f)
+  if not ok or result then
+    l.follower = nil
+    body.walking_state = {walking=false}
+  end
+end
+
+local function migrate_follow_jobs(l)
+  if l.active and l.active.type == "follow_player" then
+    local task = l.active
+    l.follow = l.follow or {enabled=true,player=task.player,distance=task.distance or 2}
+    finish(task, "done", "following is now an independent control")
+  end
+  for i = #l.queue, 1, -1 do
+    local task = l.queue[i]
+    if task.type == "follow_player" then
+      l.follow = l.follow or {enabled=true,player=task.player,distance=task.distance or 2}
+      record(task, "done", "following is now an independent control")
+      table.remove(l.queue, i)
+    end
+  end
+end
+
 local function step_lane(name, l)
   local task = l.active
   if not task then
@@ -441,6 +539,7 @@ local function ready_after_death(name, l)
   local option = settings and settings.global and settings.global["factorio-mcp-auto-respawn"]
   if not (option and option.value) then l.respawn_at = nil return true end
   if companion.get(name) then l.respawn_at = nil return true end
+  l.follower = nil
   local rec = companion.record(name)
   if not rec then return true end
   if not l.respawn_at then
@@ -467,9 +566,21 @@ function M.on_tick()
     prune_records()
   end
   for name, l in pairs(storage.tasks.by_companion) do
-    if ready_after_death(name, l) and (l.active or #l.queue > 0) then
-      companion.set_context(name)
-      step_lane(name, l)
+    companion.set_context(name)
+    migrate_follow_jobs(l)
+    if ready_after_death(name, l) then
+      local next_task = l.active or l.queue[1]
+      if l.follower and ((not next_task and l.paused)
+          or (next_task and next_task.type ~= "craft" and not next_task._waiting_for_crafts)) then
+        local c = companion.get(name)
+        if c then c.walking_state = {walking=false} end
+        l.follower = nil
+      end
+      if l.active or #l.queue > 0 then
+        companion.set_context(name)
+        step_lane(name, l)
+      end
+      background_follow(name, l)
     end
   end
   auto_shoot.on_tick()

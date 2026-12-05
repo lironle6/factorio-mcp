@@ -133,6 +133,7 @@ NO_INBOX = {"read_chat", "wait_for_events", "status"}
 # the still-live 0.2.17 mod. Checked against Game.mod_version (set at bind,
 # or probed characterless when tools are listed before a bind).
 TOOL_MIN_MOD: dict[str, tuple[int, ...]] = {
+    "follow_player": (0, 2, 26),
     "auto_shoot": (0, 2, 23),
     "queue_control": (0, 2, 24),
     "pick_up": (0, 2, 18),  # introduced in mod 0.2.18
@@ -755,14 +756,13 @@ def register(app: MCPServer, game: Game) -> None:
             task["target"] = {"x": x, "y": y}
         return await run_job(task, wait_s, replace)
 
-    @tool("Persistent movement job: follow a player at the given distance until cancelled. "
-          "Works together with the independent auto_shoot control. Replaces movement jobs; leaves auto_shoot unchanged. "
-          "combat is an optional compatibility argument that explicitly sets auto_shoot.")
-    async def follow_player(player: str | None = None, distance: Annotated[float, Field(ge=0.5, le=10)] = 0.5,
-                            combat: bool | None = None) -> str:
+    @tool("Enable or disable following independently of the action queue. Follows while idle and handcrafting; "
+          "location-based missions temporarily own movement. Does not cancel missions or change auto_shoot.")
+    async def follow_player(player: str | None = None, distance: Annotated[float, Field(ge=0.5, le=10)] = 2,
+                            enabled: bool = True, combat: bool | None = None) -> str:
         if combat is not None:
             await game.call("auto_shoot", {"enabled": combat, "player": player})
-        return await run_job({"type": "follow_player", "player": player, "distance": distance}, 0, True)
+        return json.dumps(await game.call("set_follow", {"enabled": enabled, "player": player, "distance": distance}))
 
     @tool("Independently enable or disable automatic attacks on visible enemies near a player, nearest to that player first. "
           "Does not replace movement jobs. Uses melee without ammo. Shoot-while-walking is controlled by the map setting, default off.")

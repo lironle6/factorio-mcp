@@ -232,6 +232,25 @@ function M.summary(c)
   return out
 end
 
+-- Native HUD layout: gun slots, their matching ammo slots, and armor.
+function M.slots(c)
+  local out = {gun={}, ammo={}, armor={}}
+  for kind, definition in pairs({gun="character_guns", ammo="character_ammo", armor="character_armor"}) do
+    local inv = c and c.get_inventory(defines.inventory[definition])
+    local count = kind == "armor" and 1 or 3
+    for i = 1, count do
+      local stack = inv and i <= #inv and inv[i]
+      local slot = {count=0}
+      if stack and stack.valid_for_read then
+        slot.name, slot.count = stack.name, stack.count
+        slot.quality = stack.quality and stack.quality.name or "normal"
+      end
+      out[kind][i] = slot
+    end
+  end
+  return out
+end
+
 -- --------------------------------------------------------------- rpc: equip
 
 -- Move everything out of the given equipment slots ("gun", "ammo", "armor")

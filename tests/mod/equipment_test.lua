@@ -74,4 +74,15 @@ do
   check(name3 == "submachine-gun", "current_gun falls back to the first gun found")
 end
 
+do
+  local rare = stack("submachine-gun")
+  rare.quality = {name="rare"}
+  local s = equipment.slots(character({rare}, {stack("firearm-magazine",4)}, {stack("light-armor")}))
+  check(#s.gun==3 and #s.ammo==3 and #s.armor==1, "HUD has native gun/ammo pairs and armor slot")
+  check(s.gun[1].name=="submachine-gun" and s.gun[1].quality=="rare" and s.gun[1].count==1,
+    "equipment icons read actual stack quality and count")
+  check(s.ammo[1].count==4 and s.ammo[2].count==0 and s.armor[1].name=="light-armor",
+    "ammo counts and empty equipment slots stay distinct")
+  check(equipment.slots(nil).gun[1].count==0, "equipment stays safe while the companion is dead")
+end
 os.exit(failures == 0 and 0 or 1)

@@ -3,6 +3,7 @@ local M = {}
 -- Initializes/migrates the storage schema. Safe to call repeatedly.
 -- All fields any module needs MUST be declared here (single owner of the schema).
 function M.init()
+  storage.companion_panels = storage.companion_panels or {}
   storage.chat = storage.chat or { messages = {}, next_id = 1 }
 
   -- Jobs ("tasks"): one lane (queue + active) per character.
