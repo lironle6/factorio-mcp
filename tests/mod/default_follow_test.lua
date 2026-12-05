@@ -26,6 +26,15 @@ package.loaded["scripts.belts"]={measure=runner}
 _G.storage={tasks={next_id=1,by_companion={},records={},failed_chains={}}}
 _G.game={tick=1,get_player=function() return player end}
 _G.defines={shooting={not_shooting=0}}
+local ghost_busy,ghost_ticks=false,0
+package.loaded["scripts.ghost_builder"]={tick=function(pref)
+  if not pref or not pref.enabled then return false end
+  ghost_ticks=ghost_ticks+1
+  if ghost_busy then pref.work={} body.walking_state={walking=true} return true end
+  return false
+end,stop=function(pref)
+  if pref and pref.work then pref.work=nil body.walking_state={walking=false} end
+end}
 local tasks=require("scripts.tasks")
 local function tick() game.tick=game.tick+1 tasks.on_tick() context="companion" end
 local pref=tasks.follow_state("Aba")
@@ -69,4 +78,27 @@ lane.active.complete=true tick() tick()
 player.connected=false
 lane.active=nil tick()
 check(not lane.active and not lane.follower,"offline player does not cause an endless stream of failed follow jobs")
+player.connected=true
+tasks.set_ghost_builder({enabled=true,player="Aba"})
+ghost_busy=true
+before=ticks tick()
+check(lane.ghost_builder.enabled and not lane.follower and ticks==before,"ghost builder owns idle movement before follow")
+local prior_ghost_ticks=ghost_ticks
+local explicit=tasks.enqueue({task={type="insert",target={x=1,y=2},items={coal=1}}}).task_id
+tick()
+check(lane.active.id==explicit and not lane.ghost_builder.work and ghost_ticks==prior_ghost_ticks,
+  "assigned work interrupts the builder before it takes or builds anything")
+lane.active.complete=true tick() tick()
+check(lane.ghost_builder.work and not lane.follower,"ghost building resumes after assigned work")
+tasks.control({action="pause"}) tick()
+check(not lane.ghost_builder.work and ghost_ticks>prior_ghost_ticks,"pause stops ghost movement")
+prior_ghost_ticks=ghost_ticks tick()
+check(ghost_ticks==prior_ghost_ticks,"paused builder cannot collect or build")
+tasks.control({action="resume"}) tick()
+tasks.cancel({all=true}) tick()
+check(not lane.ghost_builder.enabled and not lane.ghost_builder.work,"stop disables automatic ghost construction")
+tasks.set_follow({enabled=true,player="Aba",distance=2})
+tasks.set_ghost_builder({enabled=true,player="Aba"})
+ghost_busy=false tick()
+check(lane.follower~=nil,"following resumes when no ghost is buildable")
 os.exit(failures==0 and 0 or 1)

@@ -342,6 +342,11 @@ function M.retire()
   return { retired = name }
 end
 
+function M.is_connected(name)
+  local b = (storage.bindings or {})[name]
+  return b ~= nil and game.tick - (b.last_seen or 0) < 30 * 60
+end
+
 function M.binding_summary()
   local out = {}
   for name, b in pairs(bindings()) do

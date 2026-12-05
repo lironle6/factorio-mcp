@@ -47,6 +47,14 @@ _G.remote = {
 }
 
 local companion = require("scripts.companion")
+do
+  storage.bindings = { companion = { session="old-session", last_seen=game.tick } }
+  check(companion.is_connected("companion"), "recent heartbeat is connected")
+  game.tick = game.tick + 30 * 60
+  check(not companion.is_connected("companion"), "missing heartbeat turns disconnected after 30 seconds")
+  check(not companion.is_connected("missing"), "unbound companion is disconnected")
+  storage.bindings = {}
+end
 local vision = require("scripts.vision")
 local items = require("scripts.items")
 

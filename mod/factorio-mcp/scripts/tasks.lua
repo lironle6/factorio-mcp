@@ -8,6 +8,7 @@ local events = require("scripts.events")
 local walk = require("scripts.actions.walk")
 local follow = require("scripts.actions.follow")
 local auto_shoot = require("scripts.auto_shoot")
+local ghost_builder = require("scripts.ghost_builder")
 local job_view = require("scripts.job_view")
 local mine = require("scripts.actions.mine")
 local build = require("scripts.actions.build")
@@ -261,6 +262,7 @@ function M.list(params)
   local me = companion.context()
   local l = lane(me)
   local out = { queued = {}, recent = {}, paused = l.paused == true, follow = l.follow, failed = l.failed }
+  out.ghost_building = l.ghost_builder and l.ghost_builder.enabled and l.ghost_builder.work ~= nil
   if l.active then
     out.active = job_view.describe(l.active, me)
     if l.respawn_at then out.active.status = "waiting to respawn" end
@@ -283,6 +285,7 @@ function M.cancel(params)
   local me = companion.context()
   if params.all then
     local l = lane(me)
+    if l.ghost_builder then l.ghost_builder.enabled=false ghost_builder.stop(l.ghost_builder) end
     if l.follow then l.follow.enabled = false end
     if l.follower then stop_body() l.follower = nil end
     return { cancelled = cancel_lane(me) }
@@ -470,6 +473,21 @@ function M.set_follow(params)
   return l.follow
 end
 
+function M.ghost_builder_state(player)
+  local l = lane(companion.context())
+  if not l.ghost_builder then l.ghost_builder = {enabled=false, player=player} end
+  return l.ghost_builder
+end
+
+function M.set_ghost_builder(params)
+  if type(params.enabled) ~= "boolean" then error("enabled must be true or false") end
+  if type(params.player) ~= "string" then error("player must be a name") end
+  local pref = M.ghost_builder_state(params.player)
+  ghost_builder.stop(pref)
+  pref.enabled, pref.player, pref.scan_at = params.enabled, params.player, nil
+  return pref
+end
+
 -- Following owns movement only while idle or handcrafting; it never occupies the queue.
 local function background_follow(name, l)
   local task, pref = l.active, l.follow
@@ -540,6 +558,7 @@ local function ready_after_death(name, l)
   if not (option and option.value) then l.respawn_at = nil return true end
   if companion.get(name) then l.respawn_at = nil return true end
   l.follower = nil
+  ghost_builder.stop(l.ghost_builder)
   local rec = companion.record(name)
   if not rec then return true end
   if not l.respawn_at then
@@ -576,11 +595,13 @@ function M.on_tick()
         if c then c.walking_state = {walking=false} end
         l.follower = nil
       end
+      if l.active or #l.queue > 0 or l.paused then ghost_builder.stop(l.ghost_builder) end
       if l.active or #l.queue > 0 then
         companion.set_context(name)
         step_lane(name, l)
       end
-      background_follow(name, l)
+      local building = not l.active and #l.queue == 0 and not l.paused and ghost_builder.tick(l.ghost_builder)
+      if building then l.follower=nil else background_follow(name,l) end
     end
   end
   auto_shoot.on_tick()

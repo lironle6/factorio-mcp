@@ -27,6 +27,7 @@ local function element(spec,parent)
   end
   return el
 end
+local connected=true
 local force={}
 local player={index=1,name="Aba",force=force,display_scale=1,display_resolution={width=1920,height=1080},
   gui={top=element({}),left=element({}),screen=element({})},print=function() end}
@@ -34,8 +35,9 @@ local body={force=force,get_main_inventory=function() return {} end}
 _G.storage={auto_shoot={companion={enabled=false,radius=48}}}
 _G.game={tick=1,forces={player=force},connected_players={player},get_player=function() return player end}
 _G.helpers={table_to_json=function() return "inventory" end}
-package.loaded["scripts.companion"]={get=function() return body end,record=function() return {} end,
-  context=function() return "companion" end,set_context=function() end,names=function() return {"companion"} end}
+local context="agent"
+package.loaded["scripts.companion"]={is_connected=function() return connected end,get=function() return body end,record=function() return {} end,
+  context=function() return context end,set_context=function(n) context=n end,names=function() return {"companion"} end}
 package.loaded["scripts.items"]={inventory_map=function() return {wood=50} end,parse=function(k) return k,"normal" end}
 package.loaded["scripts.equipment"]={slots=function() return {
   gun={{name="pistol",count=1},{count=0},{count=0}},
@@ -47,7 +49,9 @@ for i=2,7 do snapshot.queued[#snapshot.queued+1]={id=i,type="craft",label="Craft
   status="queued",parameters={recipe="stone-furnace",count=i}} end
 local pref={enabled=true,player="Aba",distance=2}
 local follows,shots={},{}
-package.loaded["scripts.tasks"]={list=function() return snapshot end,follow_state=function() return pref end,
+local builder={enabled=false,player="Aba"}
+package.loaded["scripts.tasks"]={ghost_builder_state=function() assert(context=="companion","builder state must use the companion lane") return builder end,
+  set_ghost_builder=function(p) builder=p end,list=function() return snapshot end,follow_state=function() return pref end,
   set_follow=function(p) follows[#follows+1]=p pref=p end}
 package.loaded["scripts.auto_shoot"]={set=function(p) shots[#shots+1]=p storage.auto_shoot.companion=p end}
 local panel=require("scripts.panel")
@@ -57,20 +61,31 @@ local function find(root,predicate)
 end
 panel.update() panel.update()
 local frame=player.gui.screen.factorio_mcp_panel
-check(frame and #player.gui.screen.children==1 and #player.gui.top.children==0,"overlay appears automatically without a menu button or duplicates")
+check(frame and #player.gui.screen.children==2 and #player.gui.top.children==0,"overlay appears automatically without a menu button or duplicates")
+check(frame.style.name=="invisible_frame","outer panel is fully transparent")
+check(#frame.switches.children==3,"all three toggles share one row")
+check(frame.viewport.style.name=="naked_scroll_pane","resizable body has no background frame")
 check(frame.bar.children[1].drag_target==frame and frame.bar.children[2].drag_target==frame,"header drags the entire overlay")
-check(not frame.gear.visible,"inventory starts collapsed while the queue is visible")
-check(frame.queue.children[1].card.style.name=="factorio_mcp_mission_working","active mission rectangle is green")
-check(frame.queue.children[1].card.description.caption=="Craft 50 red science","mission description is short and readable")
-check(frame.queue.children[1].card.detail.caption=="25/50","progress is visible without repeated status words")
-check(#frame.queue.children==5 and frame.queue.children[2].card.detail.visible==false,"first five missions fit compact cards without queued labels")
+check(frame.bar.connection.tooltip=="Controller connected" and frame.bar.connection.style.font_color[2]==0.9,"connected controller has a green dot")
+connected=false panel.update()
+check(frame.bar.connection.tooltip:find("disconnected") and frame.bar.connection.style.font_color[1]==1,"disconnected controller has a red dot")
+connected=true panel.update()
+check(not frame.switches.ghost_builder.state,"ghost building defaults off")
+frame.switches.ghost_builder.state=true
+panel.on_gui_checked_state_changed({element=frame.switches.ghost_builder,player_index=1})
+check(builder.enabled and builder.player=="Aba","ghost builder toggle authorizes collection from the toggling player")
+check(not frame.viewport.content.gear.visible,"inventory starts collapsed while the queue is visible")
+check(frame.viewport.content.queue.children[1].card.style.name=="factorio_mcp_mission_working","active mission rectangle is green")
+check(frame.viewport.content.queue.children[1].card.description.caption=="Craft 50 red science","mission description is short and readable")
+check(frame.viewport.content.queue.children[1].card.detail.caption=="25/50","progress is visible without repeated status words")
+check(#frame.viewport.content.queue.children==5 and frame.viewport.content.queue.children[2].card.detail.visible==false,"first five missions fit compact cards without queued labels")
 check(frame.switches.follow.state and not frame.switches.shoot.state,"toggles reflect independent real settings")
 panel.toggle({player_index=1})
-check(frame.gear.visible and find(frame.gear,function(e) return e.tooltip=="wood x50" end),"gear toggle shows inventory inside the overlay")
-check(frame.equipment.children[1].sprite=="item/pistol" and frame.equipment.children[1].number==1
-  and frame.equipment.children[5].sprite=="item/firearm-magazine" and frame.equipment.children[5].number==4,
+check(frame.viewport.content.gear.visible and find(frame.viewport.content.gear,function(e) return e.tooltip=="wood x50" end),"gear toggle shows inventory inside the overlay")
+check(frame.viewport.content.equipment.children[1].sprite=="item/pistol" and frame.viewport.content.equipment.children[1].number==1
+  and frame.viewport.content.equipment.children[5].sprite=="item/firearm-magazine" and frame.viewport.content.equipment.children[5].number==4,
   "equipment uses native item icons and real stack counts")
-check(frame.equipment.children[2].sprite=="utility/empty_gun_slot" and frame.equipment.children[4].sprite=="item/light-armor",
+check(frame.viewport.content.equipment.children[2].sprite=="utility/empty_gun_slot" and frame.viewport.content.equipment.children[4].sprite=="item/light-armor",
   "native gun, ammo and armor slots remain visible outside inventory")
 local craft=snapshot.active
 frame.switches.follow.state=false
@@ -87,40 +102,56 @@ player.force=force
 frame.location={x=100,y=200}
 panel.on_gui_location_changed({player_index=1,element=frame})
 check(storage.companion_panels[1].location.x==100,"dragged location is stored in the save")
+local resize=player.gui.screen.factorio_mcp_resize
+check(resize.children[1].drag_target==resize,"corner grip is draggable")
+resize.location={x=100+600-18,y=200+320-18}
+panel.on_gui_location_changed({player_index=1,element=resize})
+check(frame.style.width==600 and frame.style.height==320 and storage.companion_panels[1].size.width==600,
+  "corner drag changes width and height and saves the size")
+check(frame.viewport.content.queue.children[1].card.description.style.maximal_width==550,"mission text fits the resized width")
+resize.location={x=100,y=200}
+panel.on_gui_location_changed({player_index=1,element=resize})
+check(frame.style.width==400 and frame.style.height==140,"resizing cannot hide the controls")
+player.display_scale=2
+resize.location={x=100+(500-18)*2,y=200+(250-18)*2}
+panel.on_gui_location_changed({player_index=1,element=resize})
+check(frame.style.width==500 and frame.style.height==250,"resize respects display scaling")
+player.display_scale=1
 snapshot.recent={{id=1,status="done"}}
 snapshot.active=table.remove(snapshot.queued,1)
 snapshot.active.status="running"
 panel.update()
-local outgoing=frame.queue.children[1]
+local outgoing=frame.viewport.content.queue.children[1]
 game.tick=13 panel.on_tick()
 check(outgoing.style.height>0 and outgoing.style.height<56,"completed card collapses over several ticks")
 game.tick=25 panel.on_tick()
-check(frame.queue.children[1].card.description.caption=="Craft 2 stone furnace" and not outgoing.valid,
+check(frame.viewport.content.queue.children[1].card.description.caption=="Craft 2 stone furnace" and not outgoing.valid,
   "next mission replaces the completed one when the slide finishes")
-check(frame.queue.children[1].card.style.name=="factorio_mcp_mission_working","promoted mission turns green")
+check(frame.viewport.content.queue.children[1].card.style.name=="factorio_mcp_mission_working","promoted mission turns green")
 snapshot.active.blocked_reason="Path blocked; retrying"
 panel.update()
-check(frame.queue.children[1].card.style.name=="factorio_mcp_mission_blocked"
-  and frame.queue.children[1].card.detail.caption=="Path blocked; retrying","blocked mission turns red with its actual reason")
+check(frame.viewport.content.queue.children[1].card.style.name=="factorio_mcp_mission_blocked"
+  and frame.viewport.content.queue.children[1].card.detail.caption=="Path blocked; retrying","blocked mission turns red with its actual reason")
 snapshot.active=nil snapshot.queued={} snapshot.recent={}
 pref.enabled=false
 panel.update()
-check(frame.queue.children[1].card.description.caption=="Waiting here"
-  and frame.queue.children[1].card.style.name=="factorio_mcp_mission_blocked","explicit wait remains visible as a red rectangle")
+check(frame.viewport.content.queue.children[1].card.description.caption=="Waiting here"
+  and frame.viewport.content.queue.children[1].card.style.name=="factorio_mcp_mission_blocked","explicit wait remains visible as a red rectangle")
 pref.enabled=true
 panel.update()
-check(#frame.queue.children==0,"following never creates a mission or waiting card")
+check(#frame.viewport.content.queue.children==0,"following never creates a mission or waiting card")
 snapshot.active={id=80,type="follow_player",status="running",label="Follow Aba",parameters={player="Aba",distance=2}}
 panel.update()
-check(#frame.queue.children==0,"legacy follow jobs are hidden during migration")
+check(#frame.viewport.content.queue.children==0,"legacy follow jobs are hidden during migration")
 snapshot.active=nil
 pref.enabled=false
 panel.update()
 package.loaded["scripts.panel"]=nil
 panel=require("scripts.panel") panel.update()
 local restored=player.gui.screen.factorio_mcp_panel
-check(restored~=frame and not frame.valid and restored.location.x==100 and restored.gear.visible,
+check(restored~=frame and not frame.valid and restored.location.x==100 and restored.viewport.content.gear.visible,
   "reload restores position and inventory preference without duplicate windows")
+check(restored.style.width==500 and restored.style.height==250,"resized dimensions survive reload")
 panel.toggle({player_index=1})
-check(not restored.gear.visible and restored.valid and #restored.equipment.children==7,"inventory shortcut leaves equipment icons and overlay visible")
+check(not restored.viewport.content.gear.visible and restored.valid and #restored.viewport.content.equipment.children==7,"inventory shortcut leaves equipment icons and overlay visible")
 os.exit(failures==0 and 0 or 1)

@@ -21,6 +21,7 @@ from typing import Any
 
 from .bridge import Bridge, ModError
 from .rcon import RconClient
+from .host_session import host_claim, local_host_identity
 
 log = logging.getLogger("factorio_mcp")
 
@@ -217,7 +218,11 @@ class Game:
         async with self._lock:
             if self._bound is None:
                 try:
-                    self._bound = await self._bridge.connect_and_bind(takeover=self.cfg.takeover)
+                    identity = local_host_identity(self.cfg.host, self.cfg.port)
+                    with host_claim(self._queue_file().with_name("hosts.json"),
+                                    self._queue_key(), identity) as new_host:
+                        self._bound = await self._bridge.connect_and_bind(
+                            takeover=self.cfg.takeover or new_host)
                 except ModError as e:
                     raise ModError(
                         f"cannot use the game at {self.cfg.host}:{self.cfg.port} as character "
