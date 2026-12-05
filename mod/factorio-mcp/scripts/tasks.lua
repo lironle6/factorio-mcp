@@ -28,6 +28,7 @@ local PRUNE_INTERVAL_TICKS = 3600
 
 local runners = {
   walk_to = walk,
+  handoff = require("scripts.handoff"),
   follow_player = follow,
   mine = mine,
   place = build.place,

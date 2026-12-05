@@ -21,6 +21,7 @@ class FakeFactorio:
         self.drop_first = drop_first  # close the connection on the first N commands, without replying
         self.commands: list[str] = []
         self.server = None
+        self.writers = set()
 
     async def start(self):
         self.server = await asyncio.start_server(self._client, "127.0.0.1", 0)
@@ -28,6 +29,8 @@ class FakeFactorio:
 
     async def stop(self):
         self.server.close()
+        for writer in list(self.writers):
+            writer.close()
         await self.server.wait_closed()
 
     @staticmethod
@@ -36,6 +39,7 @@ class FakeFactorio:
         return struct.pack("<i", len(payload)) + payload
 
     async def _client(self, reader, writer):
+        self.writers.add(writer)
         try:
             while True:
                 (size,) = struct.unpack("<i", await reader.readexactly(4))
@@ -56,6 +60,9 @@ class FakeFactorio:
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionResetError):
             pass
+        finally:
+            writer.close()
+            self.writers.discard(writer)
 
     def _respond(self, cmd: str) -> str:
         m = re.match(r'/silent-command remote\.call\("factorio_mcp","rpc","(\w+)","(.*)"\)$', cmd)

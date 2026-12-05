@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import time
 from collections import Counter
 from typing import Annotated, Any, Literal
@@ -794,6 +795,18 @@ def register(app: MCPServer, game: Game) -> None:
     async def craft_items(recipe: str, count: Annotated[int, Field(ge=1, le=1000)] = 1,
                           wait_s: WaitS = None, replace: Replace = False) -> str:
         return await run_job({"type": "craft", "recipe": recipe, "count": count}, wait_s, replace)
+
+    @tool("Inspect a named player's main inventory while within reach, including item quality.")
+    async def inspect_player(player: str) -> str:
+        return json.dumps(await game.call("inspect_player", {"player": player}), ensure_ascii=False)
+
+    @tool("Walk to a named player and give exact items from your main inventory. Tracks moving players; reports partial transfers.")
+    async def give_player(player: str, items: Items, wait_s: WaitS = None, replace: Replace = False) -> str:
+        return await run_job({"type": "handoff", "player": player, "items": items, "direction": "give"}, wait_s, replace)
+
+    @tool("Walk to a named player and take specified items from their main inventory. Tracks moving players; reports partial transfers.")
+    async def take_player(player: str, items: Items, wait_s: WaitS = None, replace: Replace = False) -> str:
+        return await run_job({"type": "handoff", "player": player, "items": items, "direction": "take"}, wait_s, replace)
 
     @tool("Move items from your inventory into the entity at x,y (walks within reach). "
           "Belt tiles too: the items land on that tile's own lanes, up to 8 per tile.")
