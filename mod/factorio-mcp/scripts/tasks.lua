@@ -7,6 +7,8 @@ local companion = require("scripts.companion")
 local events = require("scripts.events")
 local walk = require("scripts.actions.walk")
 local follow = require("scripts.actions.follow")
+local auto_shoot = require("scripts.auto_shoot")
+local job_view = require("scripts.job_view")
 local mine = require("scripts.actions.mine")
 local build = require("scripts.actions.build")
 local craft = require("scripts.actions.craft")
@@ -81,6 +83,7 @@ local function record(task, status, detail)
     finished_tick = game.tick,
     companion = task.companion,
     type = task.type,
+    label = job_view.describe(task, task.companion).label,
   }
 end
 
@@ -240,16 +243,16 @@ end
 function M.list(params)
   local me = companion.context()
   local l = lane(me)
-  local out = { queued = {}, recent = {} }
+  local out = { queued = {}, recent = {}, paused = l.paused == true }
   if l.active then
-    out.active = { id = l.active.id, type = l.active.type,
-      running_s = math.floor((game.tick - (l.active.started_tick or game.tick)) / 60) }
+    out.active = job_view.describe(l.active, me)
+    if l.respawn_at then out.active.status = "waiting to respawn" end
   end
-  for _, q in ipairs(l.queue) do out.queued[#out.queued + 1] = { id = q.id, type = q.type } end
+  for _, q in ipairs(l.queue) do out.queued[#out.queued + 1] = job_view.describe(q, me) end
   local recent = {}
   for id, rec in pairs(storage.tasks.records) do
     if rec.companion == me then
-      recent[#recent + 1] = { id = id, type = rec.type, status = rec.status, detail = rec.detail,
+      recent[#recent + 1] = { id = id, type = rec.type, label = rec.label, status = rec.status, detail = rec.detail,
         ago_s = math.floor((game.tick - rec.finished_tick) / 60) }
     end
   end
@@ -289,6 +292,100 @@ function M.cancel(params)
   return { cancelled = 0 }
 end
 
+local fields = {
+  walk_to="target arrive_within", drive_to="target arrive_within", follow_player="player distance combat",
+  mine="target resource count", craft="recipe count", handoff="player items direction",
+  place="item target direction underground_type fast_replace", rotate="target direction",
+  set_recipe="target recipe", insert="target items", extract="target items all",
+  keep_fueled="center radius fuel", defend_area="center radius", fight="target radius flee_below player",
+  deconstruct="target area", build_plan="steps stop_on_error auto_craft",
+  build_blueprint="string label book index target direction auto_craft stop_on_error",
+  wait_until="seconds item count at research timeout_s", say="text", measure_belt="target seconds",
+  pick_up="target radius",
+}
+
+local function checked_parameters(task, params)
+  if type(params) ~= "table" then error("parameters must be an object") end
+  local allowed = {}
+  for field in (fields[task.type] or ""):gmatch("%S+") do allowed[field] = true end
+  for key, value in pairs(params) do
+    if not allowed[key] then error("not an editable parameter: " .. tostring(key)) end
+    if key == "count" and (type(value) ~= "number" or value < 1 or value % 1 ~= 0
+        or (task.type == "craft" and value > 1000) or (task.type == "mine" and value > 200)) then error("count is out of range") end
+    if key == "distance" and (type(value) ~= "number" or value < 0.5 or value > 10) then
+      error("following distance must be 0.5..10")
+    end
+    if key == "target" or key == "at" or key == "center" then
+      if type(value) ~= "table" or type(value.x) ~= "number" or type(value.y) ~= "number" then
+        error(key .. " must contain numeric x and y")
+      end
+    end
+    if key == "items" then
+      if type(value) ~= "table" or not next(value) then error("items must contain item counts") end
+      for item, count in pairs(value) do
+        if type(item) ~= "string" or type(count) ~= "number" or count < 1 or count % 1 ~= 0 then
+          error("items must map names to positive integer counts")
+        end
+      end
+    end
+    if key == "player" or key == "resource" or key == "recipe" or key == "item" then
+      if type(value) ~= "string" or value == "" then error(key .. " must be a nonempty string") end
+    end
+  end
+  local kind = task.type
+  if kind == "mine" and ((params.resource ~= nil) == (params.target ~= nil)) then
+    error("mine needs either resource or target")
+  end
+  if kind == "craft" and not params.recipe then error("craft requires recipe") end
+  if kind == "handoff" and (not params.player or not params.items
+      or (params.direction ~= "give" and params.direction ~= "take")) then
+    error("handoff requires player, items and direction give/take")
+  end
+  local needs_target = {walk_to=true, drive_to=true, place=true, rotate=true, set_recipe=true,
+    insert=true, extract=true, measure_belt=true}
+  if needs_target[kind] and not params.target then error(kind .. " requires target") end
+  if kind == "insert" and not params.items then error("insert requires items") end
+  if kind == "extract" and not params.items and not params.all then error("extract requires items or all") end
+  if kind == "place" and not params.item then error("place requires item") end
+  if kind == "set_recipe" and not params.recipe then error("set_recipe requires recipe") end
+  if kind == "build_plan" and (type(params.steps) ~= "table" or #params.steps == 0) then
+    error("build_plan requires steps")
+  end
+  return params
+end
+
+function M.control(params)
+  local l = lane(companion.context())
+  local action = params.action
+  if action == "status" then return M.list({ limit = 5 })
+  elseif action == "pause" then l.paused = true
+  elseif action == "resume" then l.paused = false
+  elseif action == "stop" then M.cancel({ all = true })
+  elseif action == "cancel" then M.cancel({ task_id = params.task_id })
+  elseif action == "clear" then
+    for _, task in ipairs(l.queue) do record(task, "cancelled", "removed from queue") end
+    l.queue = {}
+  elseif action == "move" or action == "edit" then
+    local index
+    for i, task in ipairs(l.queue) do if task.id == params.task_id then index = i break end end
+    if not index then error("only pending actions can be reordered or edited") end
+    local task = l.queue[index]
+    if action == "move" then
+      local position = tonumber(params.position)
+      if not position or position % 1 ~= 0 or position < 1 or position > #l.queue then
+        error("position must be within the pending queue")
+      end
+      table.remove(l.queue, index)
+      table.insert(l.queue, position, task)
+    else
+      local changed = checked_parameters(task, params.parameters)
+      for key in pairs(job_view.parameters(task)) do task[key] = nil end
+      for key, value in pairs(changed) do task[key] = value end
+    end
+  else error("action must be status, pause, resume, move, edit, cancel, clear or stop") end
+  return M.list({ limit = 5 })
+end
+
 -- Serializable summary of a companion's active task for get_state.
 function M.active_summary(name)
   local a = lane(name or companion.context()).active
@@ -320,7 +417,7 @@ end
 local function step_lane(name, l)
   local task = l.active
   if not task then
-    if #l.queue == 0 then return end
+    if l.paused or #l.queue == 0 then return end
     task = table.remove(l.queue, 1)
     task.status = "running"
     task.started_tick = game.tick
@@ -340,16 +437,42 @@ local function step_lane(name, l)
   end
 end
 
+local function ready_after_death(name, l)
+  local option = settings and settings.global and settings.global["factorio-mcp-auto-respawn"]
+  if not (option and option.value) then l.respawn_at = nil return true end
+  if companion.get(name) then l.respawn_at = nil return true end
+  local rec = companion.record(name)
+  if not rec then return true end
+  if not l.respawn_at then
+    if l.active and l.active.type ~= "follow_player" then
+      companion.set_context(name)
+      finish(l.active, "failed", "the companion character died")
+    end
+    local delay = prototypes.entity.character.respawn_time or 10
+    l.respawn_at = game.tick + delay * 60
+  end
+  if game.tick < l.respawn_at then return false end
+  companion.set_context(name)
+  local ok = pcall(companion.spawn, {})
+  if not ok then l.respawn_at = game.tick + 60 return false end
+  l.respawn_at = nil
+  if l.active and l.active.type == "follow_player" then
+    follow.start(l.active)
+  end
+  return true
+end
+
 function M.on_tick()
   if game.tick % PRUNE_INTERVAL_TICKS == 0 then
     prune_records()
   end
   for name, l in pairs(storage.tasks.by_companion) do
-    if l.active or #l.queue > 0 then
+    if ready_after_death(name, l) and (l.active or #l.queue > 0) then
       companion.set_context(name)
       step_lane(name, l)
     end
   end
+  auto_shoot.on_tick()
   companion.set_context(nil)
 end
 

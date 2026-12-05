@@ -24,6 +24,7 @@ local status = require("scripts.status")
 local warnings = require("scripts.warnings")
 local alerts = require("scripts.alerts")
 local combat = require("scripts.combat")
+local panel = require("scripts.panel")
 
 local PROTOCOL_VERSION = 6
 
@@ -46,6 +47,7 @@ rpc.register("unbind", companion.unbind)
 rpc.register("respawn", companion.spawn)
 rpc.register("retire", function()
   tasks.cancel({ all = true })
+  if storage.auto_shoot then storage.auto_shoot[companion.context()] = nil end
   storage.tasks.by_companion[companion.context()] = nil
   return companion.retire()
 end)
@@ -103,6 +105,7 @@ rpc.register("start_research", research.start_research)
 rpc.register("list_technologies", research.list_technologies)
 rpc.register("cancel_research", research.cancel_research)
 rpc.register("equip", equipment.equip)
+rpc.register("auto_shoot", require("scripts.auto_shoot").set)
 rpc.register("exit_vehicle", drive.exit)
 rpc.register("set_train_schedule", trains.set_train_schedule)
 
@@ -110,6 +113,7 @@ rpc.register("set_train_schedule", trains.set_train_schedule)
 rpc.register("enqueue", tasks.enqueue)
 rpc.register("get_task", tasks.get)
 rpc.register("list_tasks", tasks.list)
+rpc.register("queue_control", tasks.control)
 rpc.register("cancel", tasks.cancel)
 -- get_chunk and echo are registered inside rpc.lua itself.
 
@@ -124,6 +128,7 @@ local function initialize()
   companion.normalize_all()
   pcall(follow.migrate)
   walk.apply_pathfinder_budget()
+  panel.update()
 end
 
 script.on_init(initialize)
@@ -137,9 +142,13 @@ script.on_nth_tick(vision.UPDATE_TICKS, function()
   status.update_labels()
 end)
 script.on_event(defines.events.on_tick, tasks.on_tick)
-script.on_nth_tick(30, function() pcall(events.flush_combat) end)
+script.on_nth_tick(30, function() pcall(events.flush_combat) panel.update() end)
 script.on_nth_tick(follow.CHECK_TICKS, follow.on_check)
-script.on_event(defines.events.on_gui_click, follow.on_gui_click)
+script.on_event(defines.events.on_gui_click, function(event)
+  follow.on_gui_click(event)
+  panel.on_gui_click(event)
+end)
+script.on_event("factorio-mcp-toggle-panel", panel.toggle)
 script.on_event({ defines.events.on_player_display_resolution_changed, defines.events.on_player_display_scale_changed },
   follow.on_display_changed)
 script.on_event(defines.events.on_runtime_mod_setting_changed, function(e)

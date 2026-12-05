@@ -228,7 +228,7 @@ def package_mod(out: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="factorio-mcp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", nargs="?", default="serve", choices=["serve", "doctor", "call", "tools", "retire", "package-mod"])
+    p.add_argument("command", nargs="?", default="serve", choices=["serve", "doctor", "call", "tools", "retire", "package-mod", "live", "restart"])
     p.add_argument("rest", nargs="*", help="for call: TOOL [JSON-ARGS] pairs")
     p.add_argument("--host")
     p.add_argument("--port", type=int)
@@ -236,12 +236,19 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--character")
     p.add_argument("--takeover", action="store_true")
     p.add_argument("--out", default=str(ROOT / "dist"))
+    p.add_argument("--disable-blueprint-cloud-sync", action="store_true")
     args = p.parse_args(argv)
     cfg = config_from(args)
     if args.command == "tools":
         cfg.eager_bind = False  # listing tools must never spawn a character
 
-    if args.command == "serve":
+    if args.command == "restart":
+        from .restart import restart
+        sys.exit(asyncio.run(restart(cfg, disable_cloud=args.disable_blueprint_cloud_sync)))
+    elif args.command == "live":
+        from .controller import main as controller_main
+        sys.exit(asyncio.run(controller_main(cfg, args.rest)))
+    elif args.command == "serve":
         from .server import run
         run(cfg)
     elif args.command == "doctor":

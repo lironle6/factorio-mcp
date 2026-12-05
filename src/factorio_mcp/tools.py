@@ -133,6 +133,8 @@ NO_INBOX = {"read_chat", "wait_for_events", "status"}
 # the still-live 0.2.17 mod. Checked against Game.mod_version (set at bind,
 # or probed characterless when tools are listed before a bind).
 TOOL_MIN_MOD: dict[str, tuple[int, ...]] = {
+    "auto_shoot": (0, 2, 23),
+    "queue_control": (0, 2, 24),
     "pick_up": (0, 2, 18),  # introduced in mod 0.2.18
     "list_technologies": (0, 2, 21),  # introduced in mod 0.2.21
     "cancel_research": (0, 2, 21),  # introduced in mod 0.2.21
@@ -753,9 +755,21 @@ def register(app: MCPServer, game: Game) -> None:
             task["target"] = {"x": x, "y": y}
         return await run_job(task, wait_s, replace)
 
-    @tool("Persistent job: follow a player at a distance until cancelled. Replaces your current jobs.")
-    async def follow_player(player: str | None = None, distance: Annotated[float, Field(ge=1, le=10)] = 3) -> str:
+    @tool("Persistent movement job: follow a player at the given distance until cancelled. "
+          "Works together with the independent auto_shoot control. Replaces movement jobs; leaves auto_shoot unchanged. "
+          "combat is an optional compatibility argument that explicitly sets auto_shoot.")
+    async def follow_player(player: str | None = None, distance: Annotated[float, Field(ge=0.5, le=10)] = 0.5,
+                            combat: bool | None = None) -> str:
+        if combat is not None:
+            await game.call("auto_shoot", {"enabled": combat, "player": player})
         return await run_job({"type": "follow_player", "player": player, "distance": distance}, 0, True)
+
+    @tool("Independently enable or disable automatic attacks on visible enemies near a player, nearest to that player first. "
+          "Does not replace movement jobs. Uses melee without ammo. Shoot-while-walking is controlled by the map setting, default off.")
+    async def auto_shoot(enabled: bool, player: str | None = None,
+                         radius: Annotated[float, Field(ge=1, le=128)] = 32) -> str:
+        result = await game.call("auto_shoot", {"enabled": enabled, "player": player, "radius": radius})
+        return json.dumps(result)
 
     @tool("Mine by hand (vanilla mining time and reach): either the minable thing at x,y, or `count` mining operations "
           'of a resource name ("iron-ore", "coal", "stone", "tree", "rock", ...) found on explored ground within 200 tiles. '
@@ -1038,6 +1052,7 @@ def register(app: MCPServer, game: Game) -> None:
         return await run_job(task, wait_s, replace)
 
     @tool("Fight visible enemies around a point with your equipped gun (walks into range, shoots, next target); "
+          "prioritizes enemies nearest the first connected player; uses melee without ammo; "
           "anchored to the radius; retreats below flee_below health.")
     async def fight(x: float | None = None, y: float | None = None, radius: Annotated[float, Field(ge=5, le=40)] = 20,
                     flee_below: Annotated[float, Field(ge=0.05, le=0.9)] = 0.3,
@@ -1212,6 +1227,15 @@ def register(app: MCPServer, game: Game) -> None:
         for j in as_list(r.get("recent")):
             lines.append(f"#{j['id']} ({j['type']}) {j['status']} {j['ago_s']}s ago{' — ' + j['detail'] if j.get('detail') else ''}")
         return "\n".join(lines)
+
+    @tool("Inspect and control the Lua action queue. Pause takes effect after the current action finishes; resume starts the next. "
+          "Move and edit apply only to pending actions. Edit replaces all public parameters, preserving the action type and identity. "
+          "Cancel removes one action; clear removes pending actions; stop cancels current and pending actions. Automatic combat is independent.")
+    async def queue_control(action: Literal["status", "pause", "resume", "move", "edit", "cancel", "clear", "stop"],
+                            job_id: int | None = None, position: int | None = None,
+                            parameters: dict[str, Any] | None = None) -> str:
+        return json.dumps(await game.call("queue_control", {"action": action, "task_id": job_id,
+                         "position": position, "parameters": parameters}))
 
     @tool("Wait up to timeout_s for one of your jobs to finish.")
     async def job_wait(job_id: int, timeout_s: Annotated[float, Field(ge=0, le=3600)] = 60) -> str:

@@ -3,10 +3,12 @@
 local companion = require("scripts.companion")
 local walk = require("scripts.actions.walk")
 
+local auto_shoot = require("scripts.auto_shoot")
+
 local M = {}
 
-local SLACK = 2 -- start walking when further than distance + SLACK
-local RETARGET_DIST_SQ = 25 -- re-path when the player moved >5 tiles from our goal
+local SLACK = 0.1 -- start walking when further than distance + SLACK
+local RETARGET_DIST_SQ = 25 -- avoid restarting long path requests while the player moves
 local RETRY_DELAY_TICKS = 60 -- pause after a failed walk attempt, then try again
 
 local function dist_sq(a, b)
@@ -19,11 +21,11 @@ function M.start(task)
   if task.player ~= nil and type(task.player) ~= "string" then
     error("follow_player: player must be a player name string")
   end
-  task.distance = math.max(tonumber(task.distance) or 3, 1)
+  task.distance = math.max(tonumber(task.distance) or 0.5, 0.5)
   task._follow = {}
 end
 
-function M.tick(task)
+local function move(task)
   local c = companion.get()
   if not c then
     return { status = "failed", detail = "the companion character is gone" }
@@ -55,6 +57,21 @@ function M.tick(task)
     return nil
   end
 
+  -- Direct steps keep up nearby; use the pathfinder if a wall blocks them.
+  if dist_sq(c.position, ppos) <= 16 and not f.direct_blocked then
+    if not f.direct_pos then
+      f.direct_pos, f.direct_tick = { x = c.position.x, y = c.position.y }, game.tick
+    elseif game.tick - f.direct_tick >= 30 then
+      f.direct_blocked = dist_sq(c.position, f.direct_pos) < 0.01
+      f.direct_pos, f.direct_tick = { x = c.position.x, y = c.position.y }, game.tick
+    end
+    if not f.direct_blocked then
+      f.walk = nil
+      c.walking_state = { walking = true, direction = walk.direction_toward(c.position, ppos) }
+      return nil
+    end
+  end
+
   if f.retry_at then
     if game.tick < f.retry_at then
       c.walking_state = { walking = false }
@@ -72,12 +89,22 @@ function M.tick(task)
   local r = walk.step(f.walk, c, task.id)
   if r == "arrived" then
     f.walk = nil
+    f.direct_blocked, f.direct_pos = nil, nil
   elseif type(r) == "table" then
     -- blocked for now — a persistent task waits and retries instead of failing
     f.walk = nil
     f.retry_at = game.tick + RETRY_DELAY_TICKS
   end
   return nil
+end
+
+function M.tick(task)
+  -- Migrate active jobs saved before shooting became an independent control.
+  if task.combat ~= nil then
+    auto_shoot.set({ enabled = task.combat, player = task.player })
+    task.combat = nil
+  end
+  return move(task)
 end
 
 return M

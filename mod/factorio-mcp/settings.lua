@@ -1,5 +1,19 @@
 data:extend({
   {
+    type = "bool-setting",
+    name = "factorio-mcp-shoot-while-walking",
+    setting_type = "runtime-global",
+    default_value = false,
+    order = "g",
+  },
+  {
+    type = "bool-setting",
+    name = "factorio-mcp-auto-respawn",
+    setting_type = "runtime-global",
+    default_value = true,
+    order = "h",
+  },
+  {
     type = "int-setting",
     name = "factorio-mcp-max-characters",
     setting_type = "runtime-global",

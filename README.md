@@ -57,6 +57,52 @@ Humans who join the server need the same mod version installed, because it isn't
 | view radius | 32 tiles | How close enemies must be to be seen |
 | explore radius | 64 tiles | How far into unexplored land a walk goal may be |
 
+### Companion inventory and queue
+
+Click the **Companion** button or press **Ctrl+Shift+I** (rebind under Controls)
+to toggle the live inventory and action queue. It shows the current action plus
+upcoming actions, up to five total, with counts/progress where measurable.
+The Lua queue starts each next action automatically; Python need not poll it.
+
+The panel can pause after the current action, resume, reorder pending actions,
+edit pending action parameters, cancel an action, clear pending actions, or stop
+all queued actions. The parameter editor uses JSON and keeps action identity/type
+locked. Running actions cannot be edited. Automatic combat remains independent.
+The same controls are available through `queue_control`, including `action=status`
+for the full pending queue and parameters.
+
+### Save and restart locally
+
+`python3 local.py restart` saves the current hosted game to a timestamped save,
+confirms the save is complete, closes Factorio normally, and hosts that save again.
+If the persistent controller was running, it restarts it too. Saved follow/combat
+preferences carry over. An unconfirmed save aborts before closing the game.
+
+To also disable blueprint cloud sync while Factorio is closed:
+`python3 local.py restart --disable-blueprint-cloud-sync`.
+Local blueprint storage stays enabled.
+
+### Persistent local controller
+
+`python3 local.py live run` keeps one MCP session and RCON connection open.
+From another command, use `python3 local.py live call TOOL '{"argument":"value"}'`.
+`live status` shows the latest observation; `live stop` closes the controller connection
+without cancelling Lua behaviors. The private command socket is under ignored `local-test/`.
+
+Movement and automatic combat are independent controls:
+
+```bash
+python3 local.py live call follow_player '{"player":"Aba","distance":2}'
+python3 local.py live call auto_shoot '{"enabled":true,"player":"Aba","radius":32}'
+python3 local.py live call auto_shoot '{"enabled":false}'
+```
+
+Changing automatic combat does not replace the movement job. Both run each game tick;
+attacks use normal weapon mechanics and fall back to melee without ammunition.
+Map settings control shooting while walking (default off) and automatic respawning
+(default on, normal respawn delay, resumes following). To stop both behaviors, disable
+`auto_shoot` and call `job_cancel` with `{"all":true}`.
+
 ### 2. The MCP server for each agent
 
 ```bash
